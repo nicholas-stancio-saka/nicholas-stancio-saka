@@ -3,7 +3,7 @@ name: build-lacak-marketing-offline-cache
 on:
   pull_request:
     branches:
-      - main
+      - qa/lacak-marketing-deps-base
   workflow_dispatch:
 
 permissions:
