@@ -1,0 +1,63 @@
+name: build-lacak-marketing-offline-cache
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Build public dependency cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          git init "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git"
+          git fetch --depth=1 origin "${HEAD_REF}"
+          git checkout --detach FETCH_HEAD
+
+          if [ -f cache/SHA256SUMS ]; then
+            echo "Cache already exists on ${HEAD_REF}."
+            exit 0
+          fi
+
+          NODE22="$(find /opt/hostedtoolcache/node -mindepth 2 -maxdepth 2 -type d -path '*/22.*/x64' | sort -V | tail -1)"
+          if [ -z "$NODE22" ]; then
+            echo "Node 22 toolcache not found"
+            exit 1
+          fi
+          export PATH="${NODE22}/bin:${PATH}"
+
+          echo "Node: $(node --version)"
+          echo "npm: $(npm --version)"
+          npm install --package-lock=false
+          npx playwright install --with-deps chromium
+
+          mkdir -p cache
+          tar -czf cache/node-modules.tar.gz node_modules
+          tar -C "$HOME/.cache" -czf cache/ms-playwright.tar.gz ms-playwright
+
+          split -b 80m -d -a 3 cache/node-modules.tar.gz cache/node-modules.tar.gz.part-
+          split -b 80m -d -a 3 cache/ms-playwright.tar.gz cache/ms-playwright.tar.gz.part-
+          rm cache/node-modules.tar.gz cache/ms-playwright.tar.gz
+          (cd cache && sha256sum *.part-* > SHA256SUMS)
+          printf 'node=%s\nnpm=%s\nastro=7.0.6\n' "$(node --version)" "$(npm --version)" > cache/VERSIONS
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add cache
+          git commit -m "test: attach public offline dependency cache"
+          git push origin HEAD:"${HEAD_REF}"
